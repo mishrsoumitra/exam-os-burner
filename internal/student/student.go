@@ -33,6 +33,8 @@ const (
 
 	ID   = "student_id"
 	Name = "name"
+	// Email is optional. Students sign in to the exam server with it.
+	Email = "email"
 )
 
 // Student holds one row of the list. student_id and name are always there.
@@ -40,7 +42,11 @@ type Student map[string]string
 
 var (
 	keyRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
-	idRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/@-]{0,63}$`)
+	// Anyone who holds a drive can read it, so nothing that signs a student in
+	// may be on it.
+	secretRE = regexp.MustCompile(`passw|passcode|passphrase|token|secret|(^|_)(pass|pwd|pin|otp)(_|$)`)
+	emailRE  = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+	idRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/@-]{0,63}$`)
 )
 
 // The messages leave values out, because one could be a secret.
@@ -58,6 +64,10 @@ func (s Student) validate() error {
 		switch {
 		case !keyRE.MatchString(k):
 			return fmt.Errorf("the column name %q may only use small letters, digits and _", k)
+		case secretRE.MatchString(k):
+			return fmt.Errorf("remove the column %s: passwords and tokens must not go on a drive, because anyone who holds it can read them", k)
+		case k == Email && v != "" && !emailRE.MatchString(v):
+			return errors.New("the email address is not complete")
 		case !utf8.ValidString(v) || strings.ContainsFunc(v, unicode.IsControl):
 			return fmt.Errorf("%s has unreadable characters", k)
 		case utf8.RuneCountInString(v) > maxValue:
@@ -146,7 +156,7 @@ func ParseCSV(r io.Reader) ([]Student, error) {
 		return nil, errors.New("the list needs the columns student_id and name")
 	}
 	var all []Student
-	seen := map[string]int{}
+	seen, emails := map[string]int{}, map[string]int{}
 	for {
 		row, err := c.Read()
 		if err == io.EOF {
@@ -167,6 +177,12 @@ func ParseCSV(r io.Reader) ([]Student, error) {
 			return nil, fmt.Errorf("line %d: student %s is already on line %d", line, s[ID], first)
 		}
 		seen[s[ID]] = line
+		if e := strings.ToLower(s[Email]); e != "" {
+			if first, dup := emails[e]; dup {
+				return nil, fmt.Errorf("line %d has the same email address as line %d", line, first)
+			}
+			emails[e] = line
+		}
 		if all = append(all, s); len(all) > maxRows {
 			return nil, fmt.Errorf("the list has more than %d students", maxRows)
 		}

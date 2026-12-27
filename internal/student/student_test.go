@@ -94,6 +94,11 @@ func TestBadLists(t *testing.T) {
 		"line break":       {"student_id,name\nA,\"x\ny\"\n", "unreadable"},
 		"long value":       {"student_id,name\nA," + strings.Repeat("x", 1001) + "\n", "longer than 1000"},
 		"not UTF-8":        {"student_id,name\nA,\xe9\n", "CSV UTF-8"},
+		"password":         {"student_id,name,Password\nA,x,hunter2\n", "remove the column password"},
+		"token":            {"student_id,name,identity_token\nA,x,y\n", "remove the column identity_token"},
+		"pin":              {"student_id,name,exam_pin\nA,x,1\n", "remove the column exam_pin"},
+		"half an email":    {"student_id,name,email\nA,x,a@\n", "line 2: the email"},
+		"email twice":      {"student_id,name,email\nA,x,a@example.org\nB,y,A@example.org\n", "line 3 has the same email address as line 2"},
 		"formula number":   {"student_id,name\n=1,x\n", "student_id"},
 	} {
 		csv := c.csv
@@ -103,6 +108,16 @@ func TestBadLists(t *testing.T) {
 		if _, err := ParseCSV(strings.NewReader(csv)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Error(name, err)
 		}
+	}
+	l, err := ParseCSV(strings.NewReader("student_id,name,email,shopping_centre,passport_country\nA,x,a@example.org,y,z\nB,x,,,\n"))
+	if err != nil || l[0][Email] != "a@example.org" {
+		t.Error("a good list was refused", l, err)
+	}
+	if b, err := l[0].Block(); err != nil || !bytes.Contains(b, []byte(`"email":"a@example.org"`)) {
+		t.Error("the email is not on the drive", err)
+	}
+	if _, err := (Student{ID: "A", Name: "x", "token": "y"}).Block(); err == nil {
+		t.Error("a token got into a block")
 	}
 	if l, err := ParseCSV(strings.NewReader("\uFEFFStudent_ID, Name \r\n A , x \r\n")); err != nil || l[0][ID] != "A" || l[0][Name] != "x" {
 		t.Error("an Excel file was refused", l, err)

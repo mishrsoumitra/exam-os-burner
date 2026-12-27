@@ -10,11 +10,12 @@ A CSV file saved as "CSV UTF-8", with a heading row. [sample-students.csv](sampl
 |---|---|
 | `student_id` | Required and different for every student. Letters, digits and `. _ / @ -`, up to 64 characters. |
 | `name` | Required, so that staff can match a drive to a person. |
+| `email` | Optional and different for every student. The address the student signs in with. |
 | any other | Passed on under its own name: small letters, digits and `_`, up to 40 characters. |
 
 At most 50 columns, and 1,000 characters for each value. One wrong row refuses the whole list, with its line number.
 
-**Never put a password in the list.** Anyone who holds a drive can read what is on it. A one-time code that your exam server checks is fine.
+**No passwords or tokens.** Anyone who holds a drive can read what is on it, so the app refuses a list with a column such as `password`, `token`, `secret`, `otp` or `pin`. The student types the password in the exam, and the exam server checks it.
 
 **Never commit a real list.** This repository is public. The app keeps the list in memory only and never sends it anywhere. Student numbers, not names, are saved in `drives.csv` on that computer.
 
