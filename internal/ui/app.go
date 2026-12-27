@@ -61,6 +61,7 @@ type App struct {
 	message  string
 	man      *release.Manifest
 	envelope []byte
+	image    string // set once the image is checked
 	done     int64
 	stop     context.CancelFunc
 	burning  bool
@@ -103,8 +104,6 @@ func New(cfg *config.Config, dataDir string) (*App, error) {
 	return &App{cfg: cfg, cloud: cloud.New(cfg), keys: keys, data: dataDir, tmp: tmp, launch: token(),
 		phase: "signedout", jobs: map[string]*job{}, quit: make(chan struct{}), seen: time.Now()}, nil
 }
-
-func (a *App) image() string { return filepath.Join(a.tmp, "exam-os.iso") }
 
 // Close deletes the image.
 func (a *App) Close() { a.signOut(); os.RemoveAll(a.tmp) }
@@ -269,7 +268,10 @@ func (a *App) signOut() {
 	}
 	a.person, a.man, a.envelope, a.login, a.stop = nil, nil, nil, nil, nil
 	a.phase, a.message, a.done, a.jobs = "signedout", "", 0, map[string]*job{}
-	os.Remove(a.image())
+	if a.image != "" {
+		os.Remove(a.image)
+		a.image = ""
+	}
 }
 
 func (a *App) callback(w http.ResponseWriter, r *http.Request) {
@@ -324,11 +326,18 @@ func (a *App) prepare(ctx context.Context, l *cloud.Login, code, denied string) 
 	a.person, a.man, a.message = &s.Person, m, "Downloading the image"
 	a.mu.Unlock()
 
-	f, err := os.OpenFile(a.image(), os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	// Each sign-in has its own file, so one that was stopped cannot disturb the next.
+	f, err := os.CreateTemp(a.tmp, "exam-os-*.iso")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	keep := false
+	defer func() {
+		f.Close() // first, because Windows does not delete an open file
+		if !keep {
+			os.Remove(f.Name())
+		}
+	}()
 	if err := s.Download(ctx, m.File, m.Size, f, func(n int64) {
 		a.mu.Lock()
 		a.done = n
@@ -340,7 +349,6 @@ func (a *App) prepare(ctx context.Context, l *cloud.Login, code, denied string) 
 	a.message = "Checking the image"
 	a.mu.Unlock()
 	if err := burn.Hash(ctx, f, m.Size, m.SHA256); err != nil {
-		os.Remove(a.image())
 		return err
 	}
 	if err := a.remember(m.Release); err != nil {
@@ -349,9 +357,9 @@ func (a *App) prepare(ctx context.Context, l *cloud.Login, code, denied string) 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
-		os.Remove(a.image())
 		return ctx.Err()
 	}
+	keep, a.image = true, f.Name()
 	a.envelope, a.signedIn, a.phase, a.message = raw, time.Now(), "ready", ""
 	return nil
 }
@@ -401,7 +409,7 @@ func (a *App) start(_ http.ResponseWriter, r *http.Request) (any, error) {
 	for _, d := range q.Drives {
 		a.jobs[d.ID] = &job{Drive: d, Event: helper.Event{Stage: "waiting"}}
 	}
-	go a.run(ctx, cancel, helper.Job{Mode: q.Mode, Envelope: a.envelope, Image: a.image(), Drives: q.Drives}, *a.person, a.man)
+	go a.run(ctx, cancel, helper.Job{Mode: q.Mode, Envelope: a.envelope, Image: a.image, Drives: q.Drives}, *a.person, a.man)
 	return nil, nil
 }
 

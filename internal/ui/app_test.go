@@ -127,6 +127,12 @@ func (r *rig) api(path string, body, out any) error {
 	return nil
 }
 
+// images lists the image files that the app holds on this computer.
+func (r *rig) images() []string {
+	l, _ := filepath.Glob(filepath.Join(r.a.tmp, "*.iso"))
+	return l
+}
+
 type view struct {
 	Phase, Message, Email string
 	Burning               bool
@@ -225,11 +231,13 @@ func TestWriteSeveralDrives(t *testing.T) {
 	if n := strings.Count(string(log), "\n"); n != 1+7+8 || !strings.Contains(string(log), "asha@example.org,write,1,") {
 		t.Error("log:", n, string(log))
 	}
-	img := r.a.image()
+	if len(r.images()) != 1 {
+		t.Error("images:", r.images())
+	}
 	if err := r.api("signout", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(img); err == nil {
+	if len(r.images()) != 0 {
 		t.Error("the image is still there after signing out")
 	}
 }
@@ -262,8 +270,8 @@ func TestRefusals(t *testing.T) {
 			if r.api("start", map[string]any{"mode": "write", "drives": r.list()}, nil) == nil {
 				t.Error("writing was possible")
 			}
-			if _, err := os.Stat(r.a.image()); err == nil && c.person == 0 && c.name == "image changed in the storage" {
-				t.Error("the bad image was kept")
+			if len(r.images()) != 0 {
+				t.Error("a refused image was kept")
 			}
 		})
 	}
@@ -298,7 +306,7 @@ func TestImageSwappedOnDiskErasesNothing(t *testing.T) {
 	r.signIn(0)
 	b := bytes.Clone(r.img)
 	b[100] ^= 1
-	os.WriteFile(r.a.image(), b, 0o600)
+	os.WriteFile(r.images()[0], b, 0o600)
 	v := r.start("write", r.list())
 	if v.Written != 0 || v.Jobs[0].Stage != "failed" || !strings.Contains(v.Jobs[0].Error, "signed checksum") {
 		t.Fatalf("%+v", v)
@@ -364,5 +372,28 @@ func TestOtherProgramsAndSitesAreKeptOut(t *testing.T) {
 	r.api("state", nil, &s)
 	if s.Phase != "signedout" {
 		t.Error("a forged callback was taken:", s.Phase)
+	}
+}
+
+func TestSigningOutDuringDownloadLeavesNoImage(t *testing.T) {
+	r := setup(t, 1)
+	r.s.Cut = 100 // keeps the download going until it is stopped
+	var v struct{ URL string }
+	r.api("signin", nil, &v)
+	resp, err := http.Get(v.URL + "&pick=" + r.s.Users[0].Sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	r.wait("the download", func(v view) bool { return len(r.images()) == 1 })
+	if err := r.api("signout", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("the clean-up", func(v view) bool { return v.Phase == "signedout" && len(r.images()) == 0 })
+	r.s.Mu.Lock()
+	r.s.Cut = 0
+	r.s.Mu.Unlock()
+	if v := r.signIn(0); v.Phase != "ready" || len(r.images()) != 1 {
+		t.Fatalf("%+v %v", v, r.images())
 	}
 }
