@@ -1,0 +1,35 @@
+:root { color-scheme: light dark; --bg: #f7f7f5; --card: #fff; --ink: #1c1d1f; --soft: #5d6066; --line: #dcdcd8; --main: #1a5fb4; --bad: #b3261e; --good: #1f7a3d; }
+@media (prefers-color-scheme: dark) { :root { --bg: #17181a; --card: #212326; --ink: #ececea; --soft: #a5a8ae; --line: #383a3f; --main: #3b7fd6; --bad: #ff8a80; --good: #6fcf8e; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 20px; margin: 0 0 8px; }
+#who { margin-left: auto; color: var(--soft); }
+main { max-width: 960px; margin: 32px auto; padding: 0 24px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 24px; }
+button { font: inherit; padding: 8px 16px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+button.main { background: var(--main); border-color: var(--main); color: #fff; }
+button.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+button.quiet { border-color: transparent; color: var(--soft); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+progress { width: 100%; height: 10px; accent-color: var(--main); }
+td progress { width: 130px; }
+td:nth-child(2) { min-width: 180px; }
+th, td:nth-child(3) { white-space: nowrap; }
+#image { margin-top: 0; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; font-size: 14px; color: var(--soft); }
+th, td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.serial, .small { color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.actions { display: flex; gap: 12px; align-items: center; margin-top: 20px; }
+.note, .problem { padding: 12px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+.problem, .bad { color: var(--bad); }
+.problem { border-color: var(--bad); }
+.good { color: var(--good); font-weight: 600; }
+dialog { border: 1px solid var(--line); border-radius: 10px; padding: 24px; max-width: 520px; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog ul { max-height: 220px; overflow: auto; padding-left: 20px; }
+dialog input { font: inherit; width: 90px; margin-left: 8px; padding: 6px 8px; }

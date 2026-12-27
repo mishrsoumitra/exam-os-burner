@@ -1,0 +1,9 @@
+{
+  "google_client_id": "",
+  "google_client_secret": "",
+  "google_workspace_domain": "",
+  "aws_region": "",
+  "aws_role_arn": "",
+  "aws_bucket": "",
+  "trusted_keys": []
+}

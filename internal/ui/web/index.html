@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Exam Burner</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <h1>Exam Burner</h1>
+  <div id="who"></div>
+  <button id="signout" class="quiet" hidden>Sign out</button>
+  <button id="quit" class="quiet">Quit</button>
+</header>
+<main>
+  <p id="demo" class="note" hidden>This is the demo. The drives are pretend files, and the sign-in and storage run on this computer.</p>
+  <p id="problem" class="problem" role="alert" hidden></p>
+
+  <section id="signin" hidden>
+    <h2>Sign in to get the exam image</h2>
+    <p>Only people your administrator has listed can download it.</p>
+    <button id="google" class="main">Sign in with Google</button>
+  </section>
+
+  <section id="work" hidden>
+    <h2 id="worktext"></h2>
+    <progress id="workbar" max="1"></progress>
+    <p id="worknum"></p>
+  </section>
+
+  <section id="ready" hidden>
+    <p id="image"></p>
+    <h2>USB drives</h2>
+    <p id="none">Plug in a USB drive. It shows up here by itself.</p>
+    <table id="table" hidden>
+      <thead><tr><th><input type="checkbox" id="all" aria-label="Choose all drives"></th><th>Drive</th><th>Size</th><th>On it now</th><th>USB port</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="actions">
+      <button id="write" class="main" disabled>Write drives</button>
+      <button id="check" disabled>Check only</button>
+      <button id="cancel" hidden>Stop</button>
+      <span id="count"></span>
+    </div>
+    <p id="log" class="small"></p>
+  </section>
+</main>
+<dialog id="ask">
+  <h2 id="asktitle"></h2>
+  <p>Everything on these drives will be deleted. This cannot be undone.</p>
+  <ul id="asklist"></ul>
+  <label for="typed" id="typedlabel"></label>
+  <input id="typed" inputmode="numeric" autocomplete="off">
+  <div class="actions">
+    <button id="go" class="danger" disabled>Erase and write</button>
+    <button id="no">Go back</button>
+  </div>
+</dialog>
+<script src="app.js"></script>
+</html>
