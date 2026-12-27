@@ -1,0 +1,5 @@
+/dist/
+/internal/config/config.json
+*.key
+*.iso
+latest.json

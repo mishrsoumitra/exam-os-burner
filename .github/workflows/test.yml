@@ -1,0 +1,79 @@
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  CGO_ENABLED: "1"
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: go vet ./...
+      - run: go vet -tags demo ./...
+      - if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: go test -v ./internal/... ./cmd/...
+      - run: go test -race -tags demo ./...
+      - name: Write to a virtual disk (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          go test -c -o drives.test ./internal/drives
+          disk=$(hdiutil attach -nomount ram://131072 | awk '{print $1}')
+          diskutil eraseDisk FAT32 OLD MBRFormat "$disk"
+          sudo CI=1 EXAM_BURNER_VIRTUAL_DISK="$disk" EXAM_BURNER_VIRTUAL_SIZE=67108864 ./drives.test -test.v -test.run TestVirtualDisk | tee out.txt
+          grep -q -- '--- PASS: TestVirtualDisk' out.txt
+      - name: Write to a virtual disk (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "create vdisk file=$env:RUNNER_TEMP\t.vhd maximum=64 type=fixed`nattach vdisk" | Set-Content dp.txt
+          diskpart /s dp.txt
+          Start-Sleep 3
+          $d = @(Get-Disk | Where-Object BusType -eq 'File Backed Virtual')
+          if ($d.Count -ne 1) { Get-Disk; throw 'expected one virtual disk' }
+          $d | Initialize-Disk -PartitionStyle MBR -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -FileSystem FAT32 -NewFileSystemLabel OLD
+          $env:EXAM_BURNER_VIRTUAL_DISK = "\\.\PhysicalDrive$($d[0].Number)"
+          $env:EXAM_BURNER_VIRTUAL_SIZE = "$($d[0].Size)"
+          go test -v -count=1 -run TestVirtualDisk ./internal/drives | Tee-Object out.txt
+          if (-not (Select-String -Quiet -- '--- PASS: TestVirtualDisk' out.txt)) { throw 'the virtual disk test did not pass' }
+
+  usb-in-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap qemu-system-x86 dosfstools mtools
+      - run: |
+          head -c 104859648 /dev/urandom > /tmp/image
+          sudo env "PATH=$PATH" test/vm.sh /tmp/image /tmp/vm
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: ./build.sh demo
+      - run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q playwright==1.66.1 cfn-lint==1.64.0
+          /tmp/venv/bin/python test/browser.py dist/exam-burner-demo-linux-amd64
+          /tmp/venv/bin/cfn-lint aws/template.yaml

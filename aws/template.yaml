@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private storage for the exam image, readable only by listed Google Workspace accounts.
+
+Parameters:
+  GoogleClientId:
+    Type: String
+    Description: Client ID of the Google "Desktop app" OAuth client.
+    AllowedPattern: "[A-Za-z0-9.-]+"
+  AllowedAccountNumbers:
+    Type: CommaDelimitedList
+    Description: Google account numbers that may download the image, separated by commas. The app shows a person's number when it refuses them.
+
+Resources:
+  Images:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  OnlyEncryptedConnections:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Images
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Images.Arn, !Sub "${Images.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  Reader:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Read access to the exam image for people who write USB drives.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: accounts.google.com }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "accounts.google.com:aud": !Ref GoogleClientId
+                "accounts.google.com:sub": !Ref AllowedAccountNumbers
+      Policies:
+        - PolicyName: read-image
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "${Images.Arn}/release/latest.json"
+                  - !Sub "${Images.Arn}/images/*"
+
+Outputs:
+  Region: { Value: !Ref AWS::Region }
+  Bucket: { Value: !Ref Images }
+  RoleArn: { Value: !GetAtt Reader.Arn }
