@@ -24,6 +24,7 @@ import (
 	"examburner/internal/helper"
 	"examburner/internal/release"
 	"examburner/internal/standin"
+	"examburner/internal/student"
 )
 
 var signer = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -137,9 +138,11 @@ type view struct {
 	Phase, Message, Email string
 	Burning               bool
 	Written               int
+	Students              *struct{ Total, Done int }
 	Jobs                  []struct {
 		Drive        drives.Drive
 		Stage, Error string
+		StudentID    string `json:"student_id"`
 	}
 }
 
@@ -181,9 +184,21 @@ func (r *rig) list() (l []drives.Drive) {
 	return
 }
 
-func (r *rig) start(mode string, l []drives.Drive) view {
+type choice struct {
+	drives.Drive
+	StudentID string `json:"student_id"`
+}
+
+func (r *rig) start(mode string, l []drives.Drive, ids ...string) view {
 	r.t.Helper()
-	if err := r.api("start", map[string]any{"mode": mode, "drives": l}, nil); err != nil {
+	c := make([]choice, len(l))
+	for i, d := range l {
+		c[i].Drive = d
+		if i < len(ids) {
+			c[i].StudentID = ids[i]
+		}
+	}
+	if err := r.api("start", map[string]any{"mode": mode, "drives": c}, nil); err != nil {
 		r.t.Fatal(err)
 	}
 	return r.wait("drives", func(v view) bool { return !v.Burning })
@@ -395,5 +410,105 @@ func TestSigningOutDuringDownloadLeavesNoImage(t *testing.T) {
 	r.s.Mu.Unlock()
 	if v := r.signIn(0); v.Phase != "ready" || len(r.images()) != 1 {
 		t.Fatalf("%+v %v", v, r.images())
+	}
+}
+
+const list = "student_id,name,code\nA1,Asha Example,x1\nB2,Bela Example,x2\nC3,Chand Example,x3\n"
+
+func (r *rig) on(i int) student.Student {
+	r.t.Helper()
+	b := r.drive(i)
+	s, err := student.Parse(b[len(b)-1<<20:][:student.BlockSize])
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+func (r *rig) load(csv string) error { return r.api("students", map[string]string{"csv": csv}, nil) }
+
+func TestStudents(t *testing.T) {
+	r := setup(t, 2)
+	if r.load(list) == nil {
+		t.Error("took a list before anyone signed in")
+	}
+	r.signIn(0)
+	if err := r.load(list); err != nil {
+		t.Fatal(err)
+	}
+	v := r.start("write", r.list(), "B2", "A1")
+	if v.Written != 2 || v.Students.Total != 3 || v.Students.Done != 2 {
+		t.Fatalf("%+v", v)
+	}
+	if s := r.on(0); s["student_id"] != "B2" || s["name"] != "Bela Example" || s["code"] != "x2" {
+		t.Error(s)
+	}
+	if s := r.on(1); s["student_id"] != "A1" {
+		t.Error(s)
+	}
+	for i := range 2 { // the image is the same for everybody
+		if !bytes.Equal(r.drive(i)[:len(r.img)], r.img) {
+			t.Error("the image differs on drive", i)
+		}
+	}
+	for _, j := range r.start("check", r.list()).Jobs {
+		if want := map[string]string{"DEMO-0": "B2", "DEMO-1": "A1"}[j.Drive.Serial]; j.Stage != "done" || j.StudentID != want {
+			t.Errorf("check mode: %+v", j)
+		}
+	}
+	log, _ := os.ReadFile(filepath.Join(r.data, "drives.csv"))
+	if !strings.Contains(string(log), ",B2\n") || strings.Contains(string(log), "Bela") || strings.Contains(string(log), "x2") {
+		t.Error("the log must hold student numbers and nothing else about them:", string(log))
+	}
+
+	// Without a list, a used drive must lose its former student.
+	r.load("")
+	r.start("write", r.list()[:1])
+	if s := r.on(0); s != nil {
+		t.Error("the former student is still there:", s)
+	}
+
+	// After a restart the work goes on; a new image starts from zero.
+	r.launch()
+	r.signIn(0)
+	r.load(list)
+	if v := r.wait("state", func(view) bool { return true }); v.Students.Done != 2 {
+		t.Errorf("%+v", v)
+	}
+	r.publish(2, signer, time.Hour, nil)
+	r.signIn(0)
+	if v := r.wait("state", func(view) bool { return true }); v.Students != nil {
+		t.Error("the list outlived the sign-in")
+	}
+	r.load(list)
+	if v := r.wait("state", func(view) bool { return true }); v.Students.Done != 0 {
+		t.Errorf("%+v", v)
+	}
+}
+
+func TestWrongStudentChoices(t *testing.T) {
+	r := setup(t, 2)
+	r.signIn(0)
+	try := func(ids ...string) error {
+		var c []choice
+		for i, d := range r.list() {
+			c = append(c, choice{d, ids[i]})
+		}
+		return r.api("start", map[string]any{"mode": "write", "drives": c}, nil)
+	}
+	if try("A1", "B2") == nil {
+		t.Error("took students without a list")
+	}
+	if err := r.load("student_id,name\nA1,x\nA1,y\n"); err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Error("took a bad list", err)
+	}
+	r.load(list)
+	for _, ids := range [][]string{{"A1", "A1"}, {"A1", ""}, {"A1", "Z9"}} {
+		if try(ids...) == nil {
+			t.Error("accepted", ids)
+		}
+	}
+	if r.drive(0)[0] != 0xEE {
+		t.Error("a drive was erased")
 	}
 }

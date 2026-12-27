@@ -33,3 +33,6 @@ dialog { border: 1px solid var(--line); border-radius: 10px; padding: 24px; max-
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog ul { max-height: 220px; overflow: auto; padding-left: 20px; }
 dialog input { font: inherit; width: 90px; margin-left: 8px; padding: 6px 8px; }
+.list { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.list p { margin: 0 0 12px; }
+td input:not([type]) { font: inherit; width: 150px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"examburner/internal/drives"
 	"examburner/internal/helper"
 	"examburner/internal/release"
+	"examburner/internal/student"
 )
 
 const (
@@ -68,12 +70,15 @@ type App struct {
 	mode     string
 	jobs     map[string]*job
 	written  int
+	students []student.Student // the staff's list, kept in memory only
+	given    map[string]bool   // students who have a drive with this release
 	seen     time.Time
 }
 
 type job struct {
 	Drive drives.Drive `json:"drive"`
 	helper.Event
+	wanted string // the student chosen for this drive
 }
 
 func token() string {
@@ -173,6 +178,8 @@ func (a *App) Handler() http.Handler {
 	})
 	api("drives", func(http.ResponseWriter, *http.Request) (any, error) { return drives.List() })
 	api("start", a.start)
+	api("students", a.loadStudents)
+	api("roster", func(http.ResponseWriter, *http.Request) (any, error) { return a.roster(), nil })
 	api("cancel", func(http.ResponseWriter, *http.Request) (any, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -242,7 +249,90 @@ func (a *App) state() any {
 	if a.man != nil {
 		s["release"] = a.man
 	}
+	if a.students != nil {
+		s["students"] = map[string]int{"total": len(a.students), "done": a.withDrive()}
+	}
 	return s
+}
+
+func (a *App) withDrive() (n int) {
+	for _, s := range a.students {
+		if a.given[s[student.ID]] {
+			n++
+		}
+	}
+	return
+}
+
+type person struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Done bool   `json:"done"`
+}
+
+// roster leaves out the other columns, because the page does not need them.
+func (a *App) roster() []person {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l := make([]person, len(a.students))
+	for i, s := range a.students {
+		l[i] = person{s[student.ID], s[student.Name], a.given[s[student.ID]]}
+	}
+	return l
+}
+
+// loadStudents takes the list as CSV text. An empty text removes the list.
+func (a *App) loadStudents(w http.ResponseWriter, r *http.Request) (any, error) {
+	var q struct {
+		CSV string `json:"csv"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&q); err != nil {
+		return nil, errors.New("the list is too large or cannot be read")
+	}
+	var l []student.Student
+	if q.CSV != "" {
+		var err error
+		if l, err = student.ParseCSV(strings.NewReader(q.CSV)); err != nil {
+			return nil, err
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.phase != "ready" || a.burning {
+		return nil, errors.New("wait until the drives are finished")
+	}
+	given, err := a.givenBefore(a.man.Release)
+	if err != nil {
+		return nil, err
+	}
+	a.students, a.given = l, given
+	return nil, nil
+}
+
+// givenBefore reads the log, so that work goes on where it stopped after the
+// app was closed. A new release starts from zero, since old drives lack it.
+func (a *App) givenBefore(rel int64) (map[string]bool, error) {
+	m := map[string]bool{}
+	f, err := os.Open(a.logPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	c := csv.NewReader(f)
+	c.FieldsPerRecord = -1
+	rows, err := c.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("the log %s is damaged: %w", a.logPath(), err)
+	}
+	for _, r := range rows {
+		if len(r) > 12 && r[2] == helper.ModeWrite && r[3] == strconv.FormatInt(rel, 10) && r[10] == "done" && r[12] != "" {
+			m[r[12]] = true
+		}
+	}
+	return m, nil
 }
 
 func (a *App) signIn(ctx context.Context) (any, error) {
@@ -266,6 +356,7 @@ func (a *App) signOut() {
 	if a.stop != nil {
 		a.stop()
 	}
+	a.students, a.given = nil, nil
 	a.person, a.man, a.envelope, a.login, a.stop = nil, nil, nil, nil, nil
 	a.phase, a.message, a.done, a.jobs = "signedout", "", 0, map[string]*job{}
 	if a.image != "" {
@@ -379,8 +470,11 @@ func (a *App) remember(n int64) error {
 
 func (a *App) start(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var q struct {
-		Mode   string         `json:"mode"`
-		Drives []drives.Drive `json:"drives"`
+		Mode   string `json:"mode"`
+		Drives []struct {
+			drives.Drive
+			StudentID string `json:"student_id"`
+		} `json:"drives"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20)).Decode(&q); err != nil {
 		return nil, err
@@ -392,7 +486,7 @@ func (a *App) start(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, errors.New("unknown mode")
 	}
 	for _, d := range q.Drives {
-		if _, err := drives.Find(d); err != nil {
+		if _, err := drives.Find(d.Drive); err != nil {
 			return nil, err
 		}
 	}
@@ -404,18 +498,38 @@ func (a *App) start(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if time.Since(a.signedIn) > signInLasts {
 		return nil, errors.New("your sign-in has ended; sign in again")
 	}
+	var targets []helper.Target
+	used := map[string]bool{}
+	for _, d := range q.Drives {
+		t := helper.Target{Drive: d.Drive}
+		if q.Mode == helper.ModeWrite && (a.students != nil || d.StudentID != "") {
+			i := slices.IndexFunc(a.students, func(s student.Student) bool { return s[student.ID] == d.StudentID })
+			if i < 0 {
+				return nil, fmt.Errorf("the drive on port %s has no student from the list; choose one, or remove the list to write drives without students", d.Port)
+			}
+			if used[d.StudentID] {
+				return nil, fmt.Errorf("student %s was chosen for two drives", d.StudentID)
+			}
+			used[d.StudentID], t.Student = true, a.students[i]
+		}
+		targets = append(targets, t)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.burning, a.stop, a.mode, a.jobs = true, cancel, q.Mode, map[string]*job{}
-	for _, d := range q.Drives {
-		a.jobs[d.ID] = &job{Drive: d, Event: helper.Event{Stage: "waiting"}}
+	for _, t := range targets {
+		a.jobs[t.ID] = &job{Drive: t.Drive, Event: helper.Event{Stage: "waiting"}, wanted: t.Student[student.ID]}
 	}
-	go a.run(ctx, cancel, helper.Job{Mode: q.Mode, Envelope: a.envelope, Image: a.image, Drives: q.Drives}, *a.person, a.man)
+	go a.run(ctx, cancel, helper.Job{Mode: q.Mode, Envelope: a.envelope, Image: a.image, Drives: targets}, *a.person, a.man)
 	return nil, nil
 }
 
 func (a *App) run(ctx context.Context, cancel context.CancelFunc, j helper.Job, p cloud.Person, m *release.Manifest) {
 	defer cancel()
-	drives.Trigger(j.Drives)
+	var ds []drives.Drive
+	for _, t := range j.Drives {
+		ds = append(ds, t.Drive)
+	}
+	drives.Trigger(ds)
 	var whole string
 	err := helper.Start(ctx, a.tmp, j, func(e helper.Event) {
 		a.mu.Lock()
@@ -436,11 +550,17 @@ func (a *App) run(ctx context.Context, cancel context.CancelFunc, j helper.Job, 
 	defer a.mu.Unlock()
 	a.burning, a.stop, a.message = false, nil, ""
 	for _, x := range a.jobs {
+		if j.Mode == helper.ModeWrite && x.Stage == "done" && x.StudentID != x.wanted {
+			x.Event = helper.Event{Drive: x.Drive.ID, Stage: "failed", Error: "the drive holds another student's details"}
+		}
 		if x.Stage != "done" && x.Stage != "failed" {
 			x.Event = helper.Event{Drive: x.Drive.ID, Stage: "failed", Error: whole}
 		}
 		if x.Stage == "done" && j.Mode == helper.ModeWrite {
 			a.written++
+			if x.StudentID != "" {
+				a.given[x.StudentID] = true
+			}
 		}
 	}
 	if err := a.log(j.Mode, p, m); err != nil {
@@ -466,11 +586,15 @@ func (a *App) log(mode string, p cloud.Person, m *release.Manifest) error {
 	defer f.Close()
 	w := csv.NewWriter(f)
 	if st, err := f.Stat(); err == nil && st.Size() == 0 {
-		w.Write([]string{"time", "person", "action", "release", "version", "sha256", "drive", "serial", "port", "bytes", "result", "error"})
+		w.Write([]string{"time", "person", "action", "release", "version", "sha256", "drive", "serial", "port", "bytes", "result", "error", "student_id"})
 	}
 	for _, x := range a.jobs {
+		who := x.StudentID // no formula can start here, see the student package
+		if who == "" {
+			who = x.wanted
+		}
 		w.Write([]string{time.Now().Format(time.RFC3339), cell(p.Email), mode, strconv.FormatInt(m.Release, 10), cell(m.Version), m.SHA256,
-			cell(x.Drive.Name), cell(x.Drive.Serial), cell(x.Drive.Port), strconv.FormatInt(x.Drive.Size, 10), x.Stage, cell(x.Error)})
+			cell(x.Drive.Name), cell(x.Drive.Serial), cell(x.Drive.Port), strconv.FormatInt(x.Drive.Size, 10), x.Stage, cell(x.Error), who})
 	}
 	w.Flush()
 	return w.Error()

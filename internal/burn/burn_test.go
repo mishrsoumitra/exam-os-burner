@@ -54,6 +54,8 @@ func image(n int) ([]byte, string) {
 
 func used(n int) *mem { return &mem{b: bytes.Repeat([]byte{0xEE}, n)} }
 
+var extra = []byte("who this drive is for")
+
 func nop(string, int64, int64) {}
 
 func startsEmpty(m *mem) bool { return bytes.Equal(m.b[:Block], make([]byte, Block)) }
@@ -62,14 +64,14 @@ func TestWrite(t *testing.T) {
 	for _, n := range []int{Block, Block + 2048, 2*Block + 1, 3*Block - 512, 3 * Block} {
 		img, sum := image(n)
 		m := used(16 << 20)
-		if err := Write(context.Background(), bytes.NewReader(img), int64(n), sum, m, nop); err != nil {
+		if err := Write(context.Background(), bytes.NewReader(img), int64(n), sum, extra, m, nop); err != nil {
 			t.Fatal(n, err)
 		}
 		if !bytes.Equal(m.b[:n], img) {
 			t.Fatal(n, "the drive differs from the image")
 		}
-		if !bytes.Equal(m.b[len(m.b)-tail:], make([]byte, tail)) {
-			t.Fatal(n, "the old partition table copy is still there")
+		if end := m.b[len(m.b)-tail:]; !bytes.HasPrefix(end, extra) || !bytes.Equal(end[len(extra):], make([]byte, tail-len(extra))) {
+			t.Fatal(n, "the last MiB is wrong")
 		}
 		if err := Check(context.Background(), int64(n), sum, m, nop); err != nil {
 			t.Fatal(n, err)
@@ -83,16 +85,16 @@ func TestWrite(t *testing.T) {
 
 func TestExactFit(t *testing.T) {
 	img, sum := image(2 * Block)
-	m := used(2 * Block)
-	if err := Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, m, nop); err != nil || !bytes.Equal(m.b, img) {
+	m := used(2*Block + tail + 512) // not a multiple of 4096, as on some drives
+	if err := Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, extra, m, nop); err != nil || !bytes.Equal(m.b[:len(img)], img) || !bytes.HasPrefix(m.b[2*Block:], extra) {
 		t.Fatal(err)
 	}
 }
 
 func TestTooSmallIsNotErased(t *testing.T) {
 	img, sum := image(3 * Block)
-	m := used(2 * Block)
-	if Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, m, nop) == nil || m.writes != 0 {
+	m := used(3*Block + tail - align)
+	if Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, extra, m, nop) == nil || m.writes != 0 {
 		t.Fatal("wrote to a drive that is too small")
 	}
 }
@@ -121,6 +123,11 @@ func TestFailuresLeaveNoBootableDrive(t *testing.T) {
 				b[5] ^= 1
 			}
 		}}},
+		"drive loses the student": {context.Background(), img, &mem{b: make([]byte, 16<<20), onRead: func(b []byte, off int64) {
+			if off == 16<<20-tail {
+				b[5] ^= 1
+			}
+		}}},
 		"drive loses the first block": {context.Background(), img, &mem{b: make([]byte, 16<<20), onRead: func(b []byte, off int64) {
 			if off == 0 {
 				b[5] ^= 1
@@ -136,7 +143,7 @@ func TestFailuresLeaveNoBootableDrive(t *testing.T) {
 			return nil
 		}}},
 	} {
-		if Write(c.ctx, bytes.NewReader(c.src), int64(len(img)), sum, c.dev, nop) == nil {
+		if Write(c.ctx, bytes.NewReader(c.src), int64(len(img)), sum, extra, c.dev, nop) == nil {
 			t.Error(name, "was reported as good")
 		}
 		if !startsEmpty(c.dev) {
@@ -153,7 +160,7 @@ func TestFakeCapacity(t *testing.T) {
 	img, sum := image(3 * Block)
 	m := used(16 << 20)
 	w := &wrap{m, 2 * Block}
-	if Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, w, nop) == nil {
+	if Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, extra, w, nop) == nil {
 		t.Fatal("accepted a drive with fake capacity")
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"examburner/internal/burn"
 	"examburner/internal/drives"
 	"examburner/internal/release"
+	"examburner/internal/student"
 )
 
 const (
@@ -30,13 +31,19 @@ const (
 	ModeCheck = "check"
 )
 
+// Target is one drive and the student whose details go on it, if any.
+type Target struct {
+	drives.Drive
+	Student student.Student `json:"student,omitempty"`
+}
+
 type Job struct {
-	Mode     string         `json:"mode"`
-	Envelope []byte         `json:"envelope"` // the signed release description
-	Image    string         `json:"image"`
-	Drives   []drives.Drive `json:"drives"`
-	Port     int            `json:"port"`
-	Token    string         `json:"token"`
+	Mode     string   `json:"mode"`
+	Envelope []byte   `json:"envelope"` // the signed release description
+	Image    string   `json:"image"`
+	Drives   []Target `json:"drives"`
+	Port     int      `json:"port"`
+	Token    string   `json:"token"`
 }
 
 // Event reports on one drive, or on the whole job when Drive is empty.
@@ -46,6 +53,9 @@ type Event struct {
 	Done  int64  `json:"done,omitempty"`
 	Total int64  `json:"total,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Who the drive is for, sent when it is done.
+	StudentID   string `json:"student_id,omitempty"`
+	StudentName string `json:"student_name,omitempty"`
 }
 
 // Start runs the job and calls on for each event. It returns when the helper
@@ -221,6 +231,12 @@ func run(ctx context.Context, j Job, keys []string, send func(Event)) error {
 			return err
 		}
 	}
+	extra := map[string][]byte{}
+	for _, d := range j.Drives { // all of them before any drive is erased
+		if extra[d.ID], err = d.Student.Block(); err != nil {
+			return err
+		}
+	}
 	var wg sync.WaitGroup
 	seen := map[string]bool{}
 	for _, d := range j.Drives {
@@ -231,7 +247,8 @@ func run(ctx context.Context, j Job, keys []string, send func(Event)) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := one(ctx, j.Mode, m, img, d, send); err != nil {
+			who, err := one(ctx, j.Mode, m, img, d.Drive, extra[d.ID], send)
+			if err != nil {
 				msg := err.Error()
 				if ctx.Err() != nil {
 					msg = "stopped"
@@ -239,22 +256,22 @@ func run(ctx context.Context, j Job, keys []string, send func(Event)) error {
 				send(Event{Drive: d.ID, Stage: "failed", Error: msg})
 				return
 			}
-			send(Event{Drive: d.ID, Stage: "done"})
+			send(Event{Drive: d.ID, Stage: "done", StudentID: who[student.ID], StudentName: who[student.Name]})
 		}()
 	}
 	wg.Wait()
 	return nil
 }
 
-func one(ctx context.Context, mode string, m *release.Manifest, img *os.File, want drives.Drive, send func(Event)) error {
+func one(ctx context.Context, mode string, m *release.Manifest, img *os.File, want drives.Drive, extra []byte, send func(Event)) (student.Student, error) {
 	send(Event{Drive: want.ID, Stage: "preparing"})
 	d, err := drives.Find(want)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dev, err := drives.Open(d, mode == ModeWrite)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	last := time.Time{}
 	progress := func(stage string, done, total int64) {
@@ -266,7 +283,15 @@ func one(ctx context.Context, mode string, m *release.Manifest, img *os.File, wa
 	if mode == ModeCheck {
 		err = burn.Check(ctx, m.Size, m.SHA256, dev, progress)
 	} else {
-		err = burn.Write(ctx, img, m.Size, m.SHA256, dev, progress)
+		err = burn.Write(ctx, img, m.Size, m.SHA256, extra, dev, progress)
+	}
+	// Read from the drive in both modes, so the app shows what is really there.
+	var who student.Student
+	if err == nil {
+		var b []byte
+		if b, err = burn.ReadExtra(dev, student.BlockSize); err == nil {
+			who, err = student.Parse(b)
+		}
 	}
 	if cerr := dev.Close(); err == nil {
 		err = cerr
@@ -274,7 +299,7 @@ func one(ctx context.Context, mode string, m *release.Manifest, img *os.File, wa
 	if err == nil {
 		drives.Finish(d)
 	}
-	return err
+	return who, err
 }
 
 func openImage(path string, size int64) (*os.File, error) {
