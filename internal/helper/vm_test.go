@@ -22,6 +22,7 @@ import (
 
 	"examburner/internal/drives"
 	"examburner/internal/release"
+	"examburner/internal/student"
 )
 
 var signer = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -72,11 +73,16 @@ func TestVM(t *testing.T) {
 	if len(l) != 3 || by["GOOD1"].Labels != "PHOTOS" || by["GOOD2"].ID == "" || by["SMALL"].ID == "" {
 		t.Fatal("wrong drives offered")
 	}
+	people := map[string]student.Student{"GOOD1": {"student_id": "S-0001", "name": "Example Student", "test_id": "DEMO"}}
 	run := func(mode string, l []drives.Drive) map[string]Event {
 		var mu sync.Mutex
 		last := map[string]Event{}
 		start := time.Now()
-		if err := Start(context.Background(), t.TempDir(), Job{Mode: mode, Envelope: env, Image: image, Drives: l}, func(e Event) {
+		var ts []Target
+		for _, d := range l {
+			ts = append(ts, Target{d, people[d.Serial]})
+		}
+		if err := Start(context.Background(), t.TempDir(), Job{Mode: mode, Envelope: env, Image: image, Drives: ts}, func(e Event) {
 			mu.Lock()
 			last[e.Drive] = e
 			mu.Unlock()
@@ -89,6 +95,9 @@ func TestVM(t *testing.T) {
 	got := run(ModeWrite, l)
 	if got[by["GOOD1"].ID].Stage != "done" || got[by["GOOD2"].ID].Stage != "done" {
 		t.Error("writing failed")
+	}
+	if got[by["GOOD1"].ID].StudentID != "S-0001" || got[by["GOOD2"].ID].StudentID != "" {
+		t.Error("wrong student details")
 	}
 	if e := got[by["SMALL"].ID]; e.Stage != "failed" || !strings.Contains(e.Error, "too small") {
 		t.Error("the small drive was not refused")

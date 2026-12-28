@@ -27,7 +27,7 @@ mkdir -p /media/photos /srv
 mount LABEL=PHOTOS /media/photos && mount LABEL=SYSTEM /srv || echo "mount failed"
 lsblk -o PATH,SIZE,TRAN,SERIAL,LABEL,MOUNTPOINTS
 EXAM_BURNER_VM_IMAGE=/image /vm.test -test.v -test.run TestVM && echo VM-TEST-PASSED
-sync; echo o > /proc/sysrq-trigger; sleep 60
+sync; echo o > /proc/sysrq-trigger; while :; do :; done
 EOF
 chmod 755 "$work/init"
 
@@ -47,6 +47,8 @@ stick good2 $((size + (64 << 20))) ""
 stick small 32M ""
 stick system $((size + (64 << 20))) SYSTEM
 stick internal 64M WINDOWS
+# A used stick: its former student must not survive.
+dd if="$here/../docs/sample-block.bin" of="$work/good2.img" bs=1M seek=$((($(stat -c %s "$work/good2.img") / 4096 * 4096 - 1048576))) oflag=seek_bytes conv=notrunc status=none
 before=$(sha256sum "$work/internal.img" "$work/small.img")
 
 accel=(-accel tcg,thread=multi -cpu max)
@@ -65,6 +67,8 @@ grep -q VM-TEST-PASSED "$work/serial.log"
 # Checked from outside, without trusting anything that ran in the machine.
 cmp -n "$size" "$image" "$work/good1.img"
 cmp -n "$size" "$image" "$work/good2.img"
+python3 "$here/../docs/read_student.py" "$work/good1.img" | grep -x '{"name": "Example Student", "student_id": "S-0001", "test_id": "DEMO"}'
+python3 "$here/../docs/read_student.py" "$work/good2.img" | grep -x null
 [ "$before" = "$(sha256sum "$work/internal.img" "$work/small.img")" ]
 mdir -i "$work/system.img" >/dev/null
 echo "Both sticks match the image; the internal, small and in-use disks are untouched."

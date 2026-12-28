@@ -28,10 +28,17 @@
 
   <section id="ready" hidden>
     <p id="image"></p>
+    <div class="list">
+      <h2>Student list</h2>
+      <p id="liststate"></p>
+      <button id="load">Load a list</button>
+      <button id="unload" class="quiet" hidden>Remove the list</button>
+      <input type="file" id="file" accept=".csv,text/csv" aria-label="Student list file" hidden>
+    </div>
     <h2>USB drives</h2>
     <p id="none">Plug in a USB drive. It shows up here by itself.</p>
     <table id="table" hidden>
-      <thead><tr><th><input type="checkbox" id="all" aria-label="Choose all drives"></th><th>Drive</th><th>Size</th><th>On it now</th><th>USB port</th><th>Status</th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="all" aria-label="Choose all drives"></th><th>Drive</th><th>Size</th><th>On it now</th><th>USB port</th><th id="studenthead">Student</th><th>Status</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="actions">

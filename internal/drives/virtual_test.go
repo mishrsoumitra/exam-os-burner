@@ -51,7 +51,7 @@ func TestVirtualDisk(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := burn.Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, dev, func(string, int64, int64) {}); err != nil {
+		if err := burn.Write(context.Background(), bytes.NewReader(img), int64(len(img)), sum, []byte("extra"), dev, func(string, int64, int64) {}); err != nil {
 			t.Fatal(err)
 		}
 		if err := dev.Close(); err != nil {
@@ -65,5 +65,8 @@ func TestVirtualDisk(t *testing.T) {
 	defer dev.Close()
 	if err := burn.Check(context.Background(), int64(len(img)), sum, dev, func(string, int64, int64) {}); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := burn.ReadExtra(dev, 5); err != nil || string(b) != "extra" {
+		t.Fatal(b, err)
 	}
 }

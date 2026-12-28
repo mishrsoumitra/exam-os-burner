@@ -16,8 +16,9 @@ go run -tags demo ./cmd/exam-burner
 
 1. Set up Google, AWS and the signing key once: [docs/SETUP.md](docs/SETUP.md).
 2. Open the app and sign in with your work Google account. It downloads the current image and checks it.
-3. Plug in USB drives, choose them, type the number of drives to confirm, and allow administrator access.
-4. Wait for "Written and checked". Anything else means that the drive must not be used.
+3. If each drive belongs to one student, load the student list: [docs/STUDENT-DATA.md](docs/STUDENT-DATA.md).
+4. Plug in USB drives, choose them, type the number of drives to confirm, and allow administrator access.
+5. Wait for "Written and checked". Anything else means that the drive must not be used.
 
 "Check only" compares drives with the current image without changing them. Windows may add its own files to a drive that is plugged in, so a used drive can differ without any bad intent.
 
@@ -38,12 +39,13 @@ The code is public, so nothing here depends on it being secret.
 
 What it does **not** protect against:
 
-- A person on your list can copy the image, and anyone who holds a drive can read what is on it, including the Wi-Fi password.
+- A person on your list can copy the image, and anyone who holds a drive can read what is on it, including the Wi-Fi password and the student's details.
+- The student's details on a drive can be changed by whoever holds it. The exam server or the invigilator has to confirm who someone is.
 - Someone who controls the computer that writes the drives can get around the app. Use computers you trust.
 - Removing a person from the list stops their next sign-in. Access they already have lasts up to one hour, and copies they already made stay with them.
-- A finished drive can be changed later on another computer. "Check only" finds that.
+- A finished drive can be changed later on another computer. "Check only" finds changes to the image, but not a changed student.
 
-The image is deleted from the computer when you sign out or quit. Results are kept in `drives.csv`; the app shows where.
+The image is deleted from the computer when you sign out or quit. Results, with student numbers, are kept in `drives.csv`; the app shows where.
 
 ## Tests
 
